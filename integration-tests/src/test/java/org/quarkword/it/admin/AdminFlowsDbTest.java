@@ -1007,7 +1007,8 @@ class AdminFlowsDbTest {
             Locator input = page.getByLabel("Choose a file from your computer:");
             assertThat(page.locator("#qw-import-file-hint").textContent())
                     .contains("as large as this site accepts")
-                    .contains("quarkword.import.allowed-directories");
+                    .contains("quarkword.import.allowed-directories")
+                    .contains("On a network, only a network administrator may import from a file on the server.");
             input.setInputFiles(new com.microsoft.playwright.options.FilePayload(
                     "big.xml", "text/xml", "<rss/>".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             page.waitForResponse(
@@ -1019,7 +1020,8 @@ class AdminFlowsDbTest {
             assertThat(refusal.textContent())
                     .startsWith("The file is larger than this site accepts for an upload.")
                     .contains("a file on the server")
-                    .contains("path option");
+                    .contains("path option")
+                    .contains("only a network administrator may import from a file on the server.");
             // the form stays, to choose another file
             assertThat(page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Upload file and import"))
                             .isEnabled())

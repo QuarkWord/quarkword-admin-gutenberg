@@ -18,7 +18,8 @@ const TOO_LARGE = "The file is larger than this site accepts for an upload.";
 const BROKE_OFF = "The upload broke off before the site answered; the file may be larger than the site accepts.";
 const SERVER_PATH =
   "An administrator can import a larger export from a file on the server: placed in a directory that" +
-  " quarkword.import.allowed-directories lists, and named with the path option of the import REST route.";
+  " quarkword.import.allowed-directories lists, and named with the path option of the import REST route." +
+  " On a network, only a network administrator may import from a file on the server.";
 
 /** How often a running import is asked for (milliseconds). */
 const POLL_EVERY = 2000;

@@ -170,7 +170,8 @@ The handles and versions of a release are data, but only part of that data comes
   "Keep the IDs of posts when they are free", all checked as the import module's defaults), sent to
   `POST /quarkword/v1/imports`. An upload is limited by the site's request size (`quarkus.http.limits.max-body-size`):
   the form says so, and a refused or broken-off upload names the way to import a larger export, from a file on the
-  server under `quarkword.import.allowed-directories` (the route's `path` option). The import then runs on the server;
+  server under `quarkword.import.allowed-directories` (the route's `path` option; on a network, only a network
+  administrator may import from a file on the server). The import then runs on the server;
   the screen asks for it every two seconds while the page is open (after a network or server error 2, 4, 8… seconds
   later, at most 30, with one notice) and shows its step, the items read and the counts so far, with "Cancel import".
   At the end it shows WordPress's "All done. Have fun!" and "Remember to update the passwords and roles of imported
