@@ -39,7 +39,9 @@ import org.junit.jupiter.api.Test;
 /**
  * The admin screens in a real browser (Chromium headless) against the test application: sign-in through Keycloak with
  * the public client, the lists and their status views, trash, undo, restore and permanent deletion, a new draft, a site
- * in a subdirectory, the pages and media lists; and the editor screen: WordPress's block editor by role, a new post
+ * in a subdirectory, the pages and media lists, the import screen (an upload and its report, a running import
+ * followed after a reload, its back-off and its cancel, a refused large upload, the refusal for an editor); and the
+ * editor screen: WordPress's block editor by role, a new post
  * with an upload, autosave, schedule and publish, pages, synced patterns, preloads, the media modal, the token's
  * retry and its failed renewal, omitted routes, the Classic block, missing, trashed and revision addresses, the site's
  * date settings, the post lock, draft and published previews through the preview session and its renewal, and trash
@@ -583,6 +585,446 @@ class AdminFlowsDbTest {
             assertThat(row(page, file).locator("img").getAttribute("src"))
                     .startsWith(browsers.root() + "wp-content/uploads/");
             row(page, file).locator("img").evaluate("img => img.decode()");
+        }
+    }
+
+    // ---- the import screen ------------------------------------------------------------------------------------------
+
+    /** Markup an export can put in the texts the report shows; it must stay text. */
+    private static final String MARKUP = "<img src=x onerror=\"window.qwInjected=1\"><b>bold</b>";
+
+    /**
+     * An export of three posts by {@code alice} and by an author no user has, with an item of a type the site does not
+     * have whose title is markup, and a bare ampersand the reader repairs (a problem with its line and column).
+     */
+    private static String export(String tag) {
+        String item = "<item><title>%s</title><dc:creator><![CDATA[%s]]></dc:creator>"
+                + "<content:encoded><![CDATA[Body of %s]]></content:encoded>"
+                + "<excerpt:encoded><![CDATA[]]></excerpt:encoded>"
+                + "<wp:post_date><![CDATA[2020-01-02 03:04:05]]></wp:post_date>"
+                + "<wp:post_date_gmt><![CDATA[2020-01-02 03:04:05]]></wp:post_date_gmt>"
+                + "<wp:status><![CDATA[publish]]></wp:status><wp:post_type><![CDATA[%s]]></wp:post_type></item>\n";
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n"
+                + "<rss version=\"2.0\" xmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\""
+                + " xmlns:content=\"http://purl.org/rss/1.0/modules/content/\""
+                + " xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:wp=\"http://wordpress.org/export/1.2/\">\n"
+                + "<channel>\n<title>Old site</title>\n<wp:wxr_version>1.2</wp:wxr_version>\n"
+                + "<wp:base_site_url>http://old-" + tag + ".example/</wp:base_site_url>\n"
+                + "<wp:base_blog_url>http://old-" + tag + ".example/</wp:base_blog_url>\n"
+                + "<wp:author><wp:author_login><![CDATA[alice]]></wp:author_login>"
+                + "<wp:author_display_name><![CDATA[Alice]]></wp:author_display_name></wp:author>\n"
+                + "<wp:author><wp:author_login><![CDATA[ghost" + tag + "]]></wp:author_login>"
+                + "<wp:author_display_name><![CDATA[Ghost]]></wp:author_display_name></wp:author>\n"
+                + item.formatted("Imported one " + tag, "alice", "one", "post")
+                + item.formatted("Imported two " + tag, "ghost" + tag, "two", "post")
+                + item.formatted("Tom & Jerry " + tag, "alice", "three", "post")
+                + item.formatted("<![CDATA[" + MARKUP + "]]>", "alice", "markup", "qw_no_such_type")
+                + "</channel>\n</rss>\n";
+    }
+
+    private static Locator reportRow(Page page, String label) {
+        return page.locator("#qw-main table tr").filter(new Locator.FilterOptions().setHasText(label));
+    }
+
+    /** Waits for the shell's capabilities read, which decides the Tools menu. */
+    private static void awaitCapabilities(Page page) {
+        page.waitForFunction("() => window.quarkwordAdmin && window.quarkwordAdmin.capabilities");
+        page.evaluate("() => window.quarkwordAdmin.capabilities");
+    }
+
+    private static Locator toolsMenu(Page page) {
+        return page.getByRole(AriaRole.NAVIGATION, new Page.GetByRoleOptions().setName("Main menu"))
+                .getByRole(
+                        AriaRole.LINK,
+                        new Locator.GetByRoleOptions().setName("Import").setExact(true));
+    }
+
+    @Test
+    void importFlow() {
+        String tag = token();
+        try (BrowserContext context = browsers.context("alice")) {
+            Page page = browsers.signedIn(context, "alice", browsers.adminUrl("/"));
+            awaitCapabilities(page);
+            // the Tools menu's Import entry leads to the import screen
+            page.waitForResponse(
+                    response -> response.url().contains("/wp-json/quarkword/v1/imports?per_page=1"),
+                    () -> toolsMenu(page).click());
+            page.locator("#qw-main[aria-busy=false]").waitFor();
+            assertThat(page.url()).isEqualTo(browsers.adminUrl("/") + "import.php");
+            assertThat(heading(page).textContent()).isEqualTo("Import WordPress");
+            assertThat(page.getByLabel("Download and import file attachments").isChecked())
+                    .isTrue();
+            assertThat(page.getByLabel("Rewrite URLs to the new site").isChecked())
+                    .isTrue();
+
+            page.getByLabel("Choose a file from your computer:")
+                    .setInputFiles(new com.microsoft.playwright.options.FilePayload(
+                            "export.xml", "text/xml", export(tag).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            page.getByLabel("Rewrite URLs to the new site").uncheck();
+            // what the page hands to fetch: a FormData body, which api.js sends as it is
+            page.evaluate("() => { window.qwSent = []; const send = window.fetch;"
+                    + " window.fetch = (url, init) => { if (init && init.body instanceof FormData) {"
+                    + " window.qwSent.push([...init.body.entries()].map(([k, v]) =>"
+                    + " k + '=' + (typeof v === 'string' ? v : 'file:' + v.name))); }"
+                    + " return send(url, init); }; }");
+            Request upload = page.waitForRequest(
+                    request -> request.method().equals("POST") && request.url().endsWith("/quarkword/v1/imports"),
+                    () -> page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Upload file and import"))
+                            .click());
+            // a multipart body with the options as the module names them, the token on it as on every REST call
+            assertThat(upload.headerValue("content-type")).startsWith("multipart/form-data; boundary=");
+            assertThat(upload.headerValue("authorization")).startsWith("Bearer ");
+            assertThat(page.evaluate("() => window.qwSent"))
+                    .isEqualTo(List.of(List.of(
+                            "file=file:export.xml",
+                            "fetch_attachments=true",
+                            "rewrite_urls=false",
+                            "preserve_ids=true")));
+            assertThat(upload.response().status()).isEqualTo(202);
+
+            Locator done = page.getByText("All done. Have fun!");
+            done.waitFor();
+            assertThat(page.getByText("Remember to update the passwords and roles of imported users.")
+                            .count())
+                    .isEqualTo(1);
+            assertThat(reportRow(page, "Posts, pages and other items created")
+                            .getByRole(AriaRole.CELL)
+                            .textContent())
+                    .isEqualTo("3");
+            assertThat(reportRow(page, "Items of the unknown post type \u201cqw_no_such_type\u201d")
+                            .getByRole(AriaRole.CELL)
+                            .textContent())
+                    .isEqualTo("1");
+            // the author table: the content of an author no user could be made for went to the default author
+            assertThat(reportRow(page, "ghost" + tag).textContent()).contains("Content given to the default author");
+            assertThat(reportRow(page, "alice").count()).isEqualTo(1);
+
+            // the problems: the export's markup is shown as text, never as HTML
+            Locator problems = page.locator(".qw-import-problems li");
+            Locator invalid = problems.filter(new Locator.FilterOptions().setHasText("Invalid post type"));
+            assertThat(invalid.textContent())
+                    .isEqualTo("Failed to import \u201c" + MARKUP
+                            + "\u201d: Invalid post type qw_no_such_type post_invalid_type");
+            assertThat(page.locator("#qw-main img, #qw-main b").count()).isZero();
+            assertThat(page.evaluate("() => window.qwInjected === undefined")).isEqualTo(true);
+            // a repair of the reader, with its line and column
+            assertThat(problems.filter(new Locator.FilterOptions().setHasText("wxr:bare_ampersand"))
+                            .textContent())
+                    .matches("Line \\d+, column \\d+: .*wxr:bare_ampersand");
+
+            assertThat(setup.total("alice", "posts", "publish")).isPositive();
+            assertThat(setup.rest("alice", "/", "wp/v2/posts?search=" + tag + "&_fields=id")
+                            .getList("id"))
+                    .hasSize(3);
+        }
+
+        // an editor has no Tools menu, and the address alone is refused
+        try (BrowserContext context = browsers.context("bob")) {
+            Page page = browsers.signedIn(context, "bob", browsers.adminUrl("/"));
+            awaitCapabilities(page);
+            page.locator("#qw-main[aria-busy=false]").waitFor();
+            assertThat(toolsMenu(page).count()).isZero();
+            assertThat(page.locator("header").textContent()).doesNotContain("Tools");
+
+            page.navigate(browsers.adminUrl("/") + "import.php");
+            Locator refusal = page.getByText("Sorry, you are not allowed to access this page.");
+            refusal.waitFor();
+            assertThat(heading(page).textContent()).isEqualTo("Import WordPress");
+            assertThat(page.locator("form").count()).isZero();
+            assertThat(browsers.takeErrors())
+                    .singleElement()
+                    .asString()
+                    .contains("status of 403")
+                    .contains(browsers.root() + "wp-json/quarkword/v1/imports?per_page=1");
+        }
+    }
+
+    /** An import as the routes answer it, with the texts an export controls. */
+    private static String job(String status, boolean cancelRequested) {
+        return "{\"id\":987654,\"status\":\"" + status + "\",\"phase\":\"items\",\"progress\":{\"done\":2,\"total\":5},"
+                + "\"counts\":{\"posts_created\":2,\"qw_<i>kind</i>\":1},\"skipped\":{\"unknown_type:<u>t</u>\":1},"
+                + "\"problems\":[{\"code\":\"<i>code</i>\",\"line\":12,\"column\":7,\"item\":\"x\",\"message\":"
+                + "\"Failed to import \\u201c<img src=x onerror=\\\"window.qwInjected=1\\\">\\u201d\"}],"
+                + "\"authors\":[{\"login\":\"<b>login</b>\",\"user\":null,\"outcome\":\"default_author\","
+                + "\"password_imported\":false},{\"login\":\"made\",\"user\":31,\"outcome\":\"created\","
+                + "\"password_imported\":false}],\"cancel_requested\":" + cancelRequested + ","
+                + "\"created\":\"2026-12-07T10:00:00\",\"finished\":null}";
+    }
+
+    private static void answer(Route route, int status, String body) {
+        route.fulfill(new Route.FulfillOptions()
+                .setStatus(status)
+                .setContentType("application/json")
+                .setBody(body));
+    }
+
+    private static boolean isJobRead(Request request) {
+        return request.url().endsWith("/wp-json/quarkword/v1/imports/987654")
+                && request.method().equals("GET");
+    }
+
+    /** Opens the import screen as alice with the page's timers on Playwright's clock, which the flow moves. */
+    private static Page importScreenOnTheClock(BrowserContext context) {
+        Page page = browsers.signedIn(context, "alice", browsers.adminUrl("/") + "import.php");
+        long now = System.currentTimeMillis();
+        page.clock().install(new com.microsoft.playwright.Clock.InstallOptions().setTime(now));
+        // time stands still from here: only the flow moves it
+        page.clock().pauseAt(now + 1000);
+        page.reload();
+        page.locator("#qw-main[aria-busy=false]").waitFor();
+        return page;
+    }
+
+    /** Moves the page's clock by {@code millis} and waits for the job read that brings about. */
+    private static Response readAfter(Page page, long millis) {
+        return page.waitForResponse(
+                response -> isJobRead(response.request()), () -> page.clock().runFor(millis));
+    }
+
+    /** How many reads of the job the page sent so far. */
+    private static long jobReads(Page page) {
+        page.evaluate("() => 0");
+        return browsers.requests(page).stream()
+                .filter(request ->
+                        request.endsWith("/wp-json/quarkword/v1/imports/987654") && request.startsWith("GET "))
+                .count();
+    }
+
+    @Test
+    void theImportScreenFollowsARunningImportAfterAReloadAndCancelsIt() {
+        AtomicInteger cancels = new AtomicInteger();
+        try (BrowserContext context = browsers.context("alice")) {
+            // the import routes answer a running import of the site (the server's own runs are the import flow's)
+            context.route(url -> url.contains("/wp-json/quarkword/v1/imports"), route -> {
+                String url = route.request().url();
+                if (url.contains("/imports?per_page=1")) {
+                    answer(route, 200, "[" + job("running", false) + "]");
+                } else if (url.endsWith("/imports/987654")
+                        && route.request().method().equals("DELETE")) {
+                    cancels.incrementAndGet();
+                    answer(route, 200, job("running", true));
+                } else if (url.endsWith("/imports/987654")) {
+                    answer(route, 200, job(cancels.get() > 0 ? "cancelled" : "running", cancels.get() > 0));
+                } else {
+                    route.resume();
+                }
+            });
+            Page page = browsers.signedIn(context, "alice", browsers.adminUrl("/") + "import.php");
+            Locator state = page.locator("#qw-import-state");
+            state.filter(new Locator.FilterOptions().setHasText("Importing: step 3 of 6"))
+                    .waitFor();
+            assertThat(state.textContent()).isEqualTo("Importing: step 3 of 6, Posts, pages and attachments.");
+            assertThat(page.getByText("2 of 5 items read.").count()).isEqualTo(1);
+
+            // after a reload the screen finds the running import again, and keeps asking for it
+            page.reload();
+            state.filter(new Locator.FilterOptions().setHasText("Importing: step 3 of 6"))
+                    .waitFor();
+            long before = jobReads(page);
+            page.waitForResponse(response -> isJobRead(response.request()), () -> {});
+            assertThat(jobReads(page)).isGreaterThan(before);
+            assertThat(page.locator("form").count()).isZero();
+
+            page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel import"))
+                    .click();
+            page.getByText("The import was cancelled. What it imported before it stopped stays on the site.")
+                    .waitFor();
+            assertThat(cancels.get()).isEqualTo(1);
+
+            // what the export controls is shown as text
+            assertThat(page.locator(".qw-import-problems li").textContent())
+                    .isEqualTo("Line 12, column 7: Failed to import \u201c<img src=x"
+                            + " onerror=\"window.qwInjected=1\">\u201d <i>code</i>");
+            assertThat(reportRow(page, "<b>login</b>").textContent()).contains("Content given to the default author");
+            assertThat(reportRow(page, "made").textContent())
+                    .contains("User created")
+                    .contains("31");
+            assertThat(reportRow(page, "qw_<i>kind</i>").count()).isEqualTo(1);
+            assertThat(reportRow(page, "Items of the unknown post type \u201c<u>t</u>\u201d")
+                            .count())
+                    .isEqualTo(1);
+            assertThat(page.locator("#qw-main img, #qw-main b, #qw-main i, #qw-main u")
+                            .count())
+                    .isZero();
+            assertThat(page.evaluate("() => window.qwInjected === undefined")).isEqualTo(true);
+            // a cancelled import does not end with WordPress's closing lines
+            assertThat(page.getByText("All done.").count()).isZero();
+
+            page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Import another file"))
+                    .click();
+            assertThat(page.getByLabel("Choose a file from your computer:").count())
+                    .isEqualTo(1);
+        }
+    }
+
+    @Test
+    void cancellingAQueuedImportEndsItAtOnce() {
+        try (BrowserContext context = browsers.context("alice")) {
+            context.route(url -> url.contains("/wp-json/quarkword/v1/imports"), route -> {
+                String url = route.request().url();
+                if (url.contains("/imports?per_page=1")) {
+                    answer(route, 200, "[" + job("queued", false) + "]");
+                } else if (url.endsWith("/imports/987654")
+                        && route.request().method().equals("DELETE")) {
+                    // the server ends a job no worker took yet at once
+                    answer(route, 200, job("cancelled", false));
+                } else if (url.endsWith("/imports/987654")) {
+                    answer(route, 200, job("queued", false));
+                } else {
+                    route.resume();
+                }
+            });
+            Page page = browsers.signedIn(context, "alice", browsers.adminUrl("/") + "import.php");
+            page.locator("#qw-import-state")
+                    .filter(new Locator.FilterOptions().setHasText("Waiting for the import to start"))
+                    .waitFor();
+            page.waitForResponse(
+                    response -> response.url().endsWith("/imports/987654")
+                            && response.request().method().equals("DELETE"),
+                    () -> page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel import"))
+                            .click());
+            page.getByText("The import was cancelled. What it imported before it stopped stays on the site.")
+                    .waitFor();
+        }
+    }
+
+    /**
+     * A finished import ends with WordPress's two closing lines; after the report nothing more is asked; and an upload
+     * with a users CSV sends it as the part {@code users_csv}.
+     */
+    @Test
+    void anUploadWithAUsersCsvEndsWithWordPresssLinesAndNoFurtherReads() {
+        try (BrowserContext context = browsers.context("alice")) {
+            context.route(url -> url.contains("/wp-json/quarkword/v1/imports"), route -> {
+                String url = route.request().url();
+                if (url.contains("/imports?per_page=1")) {
+                    answer(route, 200, "[]");
+                } else if (url.endsWith("/imports") && route.request().method().equals("POST")) {
+                    answer(route, 202, job("running", false));
+                } else if (url.endsWith("/imports/987654")) {
+                    answer(route, 200, job("done", false));
+                } else {
+                    route.resume();
+                }
+            });
+            Page page = importScreenOnTheClock(context);
+            page.evaluate("() => { window.qwSent = []; const send = window.fetch;"
+                    + " window.fetch = (url, init) => { if (init && init.body instanceof FormData) {"
+                    + " window.qwSent.push([...init.body.entries()].map(([k, v]) =>"
+                    + " k + '=' + (typeof v === 'string' ? v : 'file:' + v.name))); }"
+                    + " return send(url, init); }; }");
+            page.getByLabel("Choose a file from your computer:")
+                    .setInputFiles(new com.microsoft.playwright.options.FilePayload(
+                            "export.xml", "text/xml", "<rss/>".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            page.getByLabel("Users CSV with password hashes (optional):")
+                    .setInputFiles(new com.microsoft.playwright.options.FilePayload(
+                            "users.csv",
+                            "text/csv",
+                            "user_login,user_pass\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            page.waitForResponse(
+                    response -> response.url().endsWith("/wp-json/quarkword/v1/imports"),
+                    () -> page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Upload file and import"))
+                            .click());
+            assertThat(page.evaluate("() => window.qwSent"))
+                    .isEqualTo(List.of(List.of(
+                            "file=file:export.xml",
+                            "users_csv=file:users.csv",
+                            "fetch_attachments=true",
+                            "rewrite_urls=true",
+                            "preserve_ids=true")));
+            page.locator("#qw-import-state").waitFor();
+
+            readAfter(page, 2000);
+            page.getByText("All done. Have fun!").waitFor();
+            assertThat(page.getByText("Remember to update the passwords and roles of imported users.")
+                            .count())
+                    .isEqualTo(1);
+            long reads = jobReads(page);
+            page.clock().runFor(120_000);
+            assertThat(jobReads(page)).isEqualTo(reads);
+        }
+    }
+
+    @Test
+    void anUnreachableServerIsAskedAgainLaterWithOneNotice() {
+        AtomicInteger reads = new AtomicInteger();
+        try (BrowserContext context = browsers.context("alice")) {
+            context.route(url -> url.contains("/wp-json/quarkword/v1/imports"), route -> {
+                String url = route.request().url();
+                if (url.contains("/imports?per_page=1")) {
+                    answer(route, 200, "[" + job("running", false) + "]");
+                } else if (url.endsWith("/imports/987654")) {
+                    int read = reads.incrementAndGet();
+                    if (read <= 2) {
+                        answer(route, 503, "");
+                    } else {
+                        answer(route, 200, job(read == 3 ? "running" : "done", false));
+                    }
+                } else {
+                    route.resume();
+                }
+            });
+            Page page = importScreenOnTheClock(context);
+            Locator notices = page.locator("#qw-notices .qw-notice-error");
+
+            assertThat(readAfter(page, 2000).status()).isEqualTo(503);
+            notices.filter(new Locator.FilterOptions().setHasText("asks again in 2 seconds"))
+                    .waitFor();
+            // the next question waits 2 seconds, the one after 4: never sooner
+            long sent = jobReads(page);
+            page.clock().runFor(1999);
+            assertThat(jobReads(page)).isEqualTo(sent);
+            assertThat(readAfter(page, 1).status()).isEqualTo(503);
+            notices.filter(new Locator.FilterOptions().setHasText("asks again in 4 seconds"))
+                    .waitFor();
+            assertThat(notices.count()).isEqualTo(1);
+            sent = jobReads(page);
+            page.clock().runFor(3999);
+            assertThat(jobReads(page)).isEqualTo(sent);
+            assertThat(readAfter(page, 1).status()).isEqualTo(200);
+            // an answer ends the notice and brings the two seconds back
+            notices.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.DETACHED));
+            assertThat(readAfter(page, 2000).status()).isEqualTo(200);
+            page.getByText("All done. Have fun!").waitFor();
+            takeExpectedFailures(503);
+        }
+    }
+
+    @Test
+    void aRefusedLargeUploadNamesTheServerPathImport() {
+        try (BrowserContext context = browsers.context("alice")) {
+            // Quarkus's own body limit answers 413 without a body
+            context.route(url -> url.contains("/wp-json/quarkword/v1/imports"), route -> {
+                if (route.request().url().contains("/imports?per_page=1")) {
+                    answer(route, 200, "[]");
+                } else if (route.request().method().equals("POST")) {
+                    route.fulfill(new Route.FulfillOptions().setStatus(413).setBody(""));
+                } else {
+                    route.resume();
+                }
+            });
+            Page page = browsers.signedIn(context, "alice", browsers.adminUrl("/") + "import.php");
+            Locator input = page.getByLabel("Choose a file from your computer:");
+            assertThat(page.locator("#qw-import-file-hint").textContent())
+                    .contains("as large as this site accepts")
+                    .contains("quarkword.import.allowed-directories");
+            input.setInputFiles(new com.microsoft.playwright.options.FilePayload(
+                    "big.xml", "text/xml", "<rss/>".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            page.waitForResponse(
+                    response -> response.status() == 413,
+                    () -> page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Upload file and import"))
+                            .click());
+            Locator refusal = page.locator("#qw-notices .qw-notice-error");
+            refusal.waitFor();
+            assertThat(refusal.textContent())
+                    .startsWith("The file is larger than this site accepts for an upload.")
+                    .contains("a file on the server")
+                    .contains("path option");
+            // the form stays, to choose another file
+            assertThat(page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Upload file and import"))
+                            .isEnabled())
+                    .isTrue();
+            takeExpectedFailures(413);
         }
     }
 

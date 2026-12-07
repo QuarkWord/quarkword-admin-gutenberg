@@ -33,7 +33,8 @@ export function createApi(config, auth) {
     const headers = new Headers(init.headers || {});
     headers.set("Accept", "application/json");
     let body = init.body;
-    if (body !== undefined && typeof body !== "string") {
+    // a FormData body goes as it is: the browser writes its multipart Content-Type, with the boundary
+    if (body !== undefined && typeof body !== "string" && !(body instanceof FormData)) {
       body = JSON.stringify(body);
       headers.set("Content-Type", "application/json");
     }
@@ -61,8 +62,8 @@ export function createApi(config, auth) {
 
   /**
    * One request: `path` below the REST root (such as `wp/v2/posts?context=edit`), `init` as fetch's, with a `body`
-   * object sent as JSON. Resolves to `{data, headers, status}`; rejects with a `RestError`. An address outside the
-   * site's REST API is refused, and nothing is sent without a token.
+   * object sent as JSON and a `FormData` body sent as multipart. Resolves to `{data, headers, status}`; rejects with
+   * a `RestError`. An address outside the site's REST API is refused, and nothing is sent without a token.
    */
   async function fetchResponse(path, init = {}) {
     const url = new URL(path.startsWith("/") ? path.slice(1) : path, config.restRoot);

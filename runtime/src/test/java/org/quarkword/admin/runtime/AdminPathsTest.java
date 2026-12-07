@@ -42,7 +42,7 @@ class AdminPathsTest {
     void theShellAndEditorPages() {
         AdminPaths paths = AdminPaths.of("/wp-admin/");
         assertThat(paths.classify("/wp-admin/")).contains(new Target(SHELL_PAGE, ""));
-        for (String page : List.of("index.php", "edit.php", "upload.php")) {
+        for (String page : List.of("index.php", "edit.php", "upload.php", "import.php")) {
             assertThat(paths.classify("/wp-admin/" + page)).contains(new Target(SHELL_PAGE, page));
             assertThat(paths.classify("/fv01/wp-admin/" + page)).contains(new Target(SHELL_PAGE, page));
         }

@@ -1,12 +1,12 @@
 # QuarkWord Admin Gutenberg
 
 A Quarkus extension that serves QuarkWord's admin screens under each site's admin path (`/wp-admin/`): a small admin
-shell (sign-in through OpenID Connect, the posts, pages and media lists, trash and restore, new posts and pages) and the
-editor screen, which loads WordPress 7.1.3's own block-editor packages from the jar and mounts
-`wp.editPost.initializeEditor` on QuarkWord's WordPress-compatible REST API. The shell is plain JavaScript (ES
-modules), CSS and HTML served as written; everything post- and user-specific happens in the browser, over the REST API,
-with a Bearer token. It works on a single site and in a network, where every site serves the same pages under its own
-path.
+shell (sign-in through OpenID Connect, the posts, pages and media lists, trash and restore, new posts and pages, and
+Tools → Import for WordPress exports) and the editor screen, which loads WordPress 7.1.3's own block-editor packages
+from the jar and mounts `wp.editPost.initializeEditor` on QuarkWord's WordPress-compatible REST API. The shell is plain
+JavaScript (ES modules), CSS and HTML served as written; everything post- and user-specific happens in the browser, over
+the REST API, with a Bearer token. It works on a single site and in a network, where every site serves the same pages
+under its own path.
 
 Licensed under the GNU General Public License, version 2 or later (`LICENSE`), because the runtime jar redistributes
 WordPress's built packages, scripts and styles; see `THIRD-PARTY.md` for the files of other projects it carries. The
@@ -39,6 +39,8 @@ do.
   (`quarkword-media-storage-fs` or `-s3`) and an image backend (`quarkword-media-image-imageio`) for the Media
   Library and uploads (without the media module the Media Library screen says "The media module is not installed."),
   `quarkword-revisions` for revisions and autosaves, `quarkword-scheduling` for scheduled posts,
+  `quarkword-front` for the front end's preview pages the editor opens,
+  `quarkword-import-wxr` for Tools → Import (without it the import screen says "The import module is not installed."),
   `quarkword-multisite` for a network, a JDBC driver (`quarkus-jdbc-postgresql` or `quarkus-jdbc-mysql`) and
   `quarkus-rest-jackson`. The test application in `integration-tests` has all of them.
 - **An OpenID Connect provider with a public client** for the shell, by default `quarkword-admin` in the realm the
@@ -95,6 +97,7 @@ anything else goes on to the application's other routes.
 | `wp-admin/`, `wp-admin/index.php` | The shell page: the posts list. |
 | `wp-admin/edit.php` | The shell page: the posts list; `?post_type=page` the pages list; `post_status=`, `paged=` and the trash notice's `trashed=`, `untrashed=`, `deleted=`, `ids=` as in WordPress. |
 | `wp-admin/upload.php` | The shell page: the Media Library list. |
+| `wp-admin/import.php` | The shell page: Tools → Import, the WordPress importer's screen (D25). |
 | `wp-admin/post.php?post=<id>&action=edit` | The editor page, for any post type the REST API serves. |
 | `wp-admin/post-new.php[?post_type=<type>]` | The editor page: it creates the draft (`POST /quarkword/v1/drafts`), puts `post.php?post=<id>&action=edit` in the address bar and opens it. |
 | `wp-admin/revision.php` | The editor page, showing a notice that points back to the editor (D9). |
@@ -161,19 +164,26 @@ The handles and versions of a release are data, but only part of that data comes
   WordPress does by default since 5.6. A user who may not list a status sees "Sorry, you are not allowed to access this
   page."
 - **Media Library** (`upload.php`): the attachments as a list with paging.
-- **The editor** (`post.php?post=<id>&action=edit`, `post-new.php`): WordPress's block editor with the settings,
-  preloaded answers, block definitions and date settings of the REST module's editor route, the post lock, previews,
-  uploads, autosaves, revisions, scheduling and publishing as WordPress's editor does them. A post that does not exist,
-  that the user may not edit or that is in the trash gets WordPress's message ("You attempted to edit an item that does
-  not exist. Perhaps it was deleted?", "Sorry, you are not allowed to edit this item.", "You cannot edit this item
-  because it is in the Trash. Please restore it and try again.") instead of the editor; a session that cannot be
-  renewed shows "Your session has expired. You can log in again from this page or go to the login page." over the
-  editor and locks saving.
-- **Log Out** in the shell's header closes the user's preview sessions on the site (D19) and signs out at the provider.
+- **Import** (`import.php`, Tools → Import, in the menu for users with the `import` capability, which the shell reads
+  once per page from `users/me` in the edit context): the WordPress importer's upload form (a WXR file, an optional
+  users CSV with password hashes, and "Download and import file attachments", "Rewrite URLs to the new site" and
+  "Keep the IDs of posts when they are free", all checked as the import module's defaults), sent to
+  `POST /quarkword/v1/imports`. An upload is limited by the site's request size (`quarkus.http.limits.max-body-size`):
+  the form says so, and a refused or broken-off upload names the way to import a larger export, from a file on the
+  server under `quarkword.import.allowed-directories` (the route's `path` option). The import then runs on the server;
+  the screen asks for it every two seconds while the page is open (after a network or server error 2, 4, 8… seconds
+  later, at most 30, with one notice) and shows its step, the items read and the counts so far, with "Cancel import".
+  At the end it shows WordPress's "All done. Have fun!" and "Remember to update the passwords and roles of imported
+  users.", what was imported and left out, the problems with their line and column, and what became of each author
+  (created, matched to an existing user, given to the default author, and whether the password came from the CSV). A
+  reloaded page finds the site's running import again. Problem messages, logins, codes and kinds come from the export
+  and are shown as text, never as HTML. A user without `import` sees "Sorry, you are not allowed to access this
+  page.".
 
-Not there: the dashboard, users, settings, comments, plugins, themes, tools and profile screens; in the lists, search,
+Not there: the dashboard, users, settings, comments, plugins, themes and profile screens, and the tools screens but
+Import; in the lists, search,
 bulk actions, Quick Edit, the author, category, tag and comment columns, the "Mine" and "Sticky" views (D20), the media
-grid and its row actions. The shell has no menu beyond "All Posts", "All Pages" and "Media Library".
+grid and its row actions. The shell has no menu beyond "All Posts", "All Pages", "Media Library" and Tools → "Import".
 
 ## Security notes
 
@@ -205,8 +215,8 @@ grid and its row actions. The shell has no menu beyond "All Posts", "All Pages" 
   settings answer, against PostgreSQL or MySQL through Dev Services (`*DbTest`).
 - `integration-tests` (never published): a test application with every QuarkWord module the admin uses, Keycloak and
   the database through Dev Services, and Playwright for Java 1.63.0 driving headless Chromium. `AdminFlowsDbTest` runs
-  the sign-in, lists, trash and restore, editor, lock, preview and degradation flows, each as one named user in its own
-  browser context, waiting on requests, editor state and the shell's own promises, never on elapsed time.
+  the sign-in, lists, trash and restore, import, editor, lock, preview and degradation flows, each as one named user
+  in its own browser context, waiting on requests, editor state and the shell's own promises, never on elapsed time.
   `AdminSmokeIT` runs a short flow against the packaged application, and against the native executable in CI.
 - `.github/workflows/ci.yml`: JDK 21 and 25 × PostgreSQL and MySQL. It checks out QuarkWord/quarkword at the
   parent POM's `quarkword.commit` (into `.quarkword/`, ignored by git) and installs the modules this repository uses,
@@ -246,3 +256,4 @@ The labels are stable; withdrawn labels (D8, D11, D15) are not reused.
 | D22 | The lock dialogs show WordPress's texts without the "(preview↗)" link to the other user's version of the post. |
 | D23 | The theme's `wp-block-styles` support is not reflected in the canvas: WordPress adds the block library's theme stylesheet to the editor's iframe when the theme declares it (`quarkword.rest-wp-v2.theme.wp-block-styles`); QuarkWord ships no such stylesheet until it has themes. |
 | D24 | The vendored sign-in client ends with a `sourceMappingURL` comment whose map is not shipped: with the browser's developer tools open, the request for `oidc-client-ts.js.map` answers 404. The file is kept byte-identical to the published package. |
+| D25 | Tools → Import (`import.php`) opens the WordPress importer's screen at once: there is no list of importers and no importer to install. Authors are mapped by the server (by an earlier import of the same export, by login, by e-mail address, else a new user), so there is no "Assign Authors" step with its per-author choice; the report says what became of each author. The import runs as a background job on the server, whose step and counts the screen shows while it runs and which can be cancelled, instead of a request that prints its lines as it goes; the report adds counts by kind and the line and column of problems in the file, where WordPress prints only its problem lines and "All done.". The form adds a third option, "Keep the IDs of posts when they are free" (the module's `preserve_ids`, checked as its default), where WordPress keeps ids without asking. The closing lines are WordPress's, "All done. Have fun!" and "Remember to update the passwords and roles of imported users." after every import that reaches its end, and the form's greeting is WordPress's, which names comments although QuarkWord's import leaves comments out (counted under "Left out"). An upload is limited by the site's request size; the screen says so and names the server-path import for larger exports. |

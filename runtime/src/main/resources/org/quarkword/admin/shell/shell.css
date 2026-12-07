@@ -243,3 +243,48 @@
   border: 1px solid #c3c4c7;
   text-align: center;
 }
+
+/* The header's Tools group: its label, then its entries. */
+.qw-admin header .qw-menu-group {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.qw-menu-label {
+  color: #50575e;
+}
+
+.qw-admin header [aria-current="page"] {
+  font-weight: 600;
+}
+
+/* Tools → Import. */
+.qw-import-form fieldset {
+  border: 1px solid #c3c4c7;
+  background: #fff;
+}
+
+.qw-import-hint {
+  display: block;
+  color: #50575e;
+}
+
+.qw-import-bar {
+  width: 100%;
+  max-width: 32rem;
+}
+
+.qw-import-table,
+.qw-import-authors {
+  max-width: 48rem;
+  margin-bottom: 1rem;
+}
+
+.qw-import-problems li {
+  margin-bottom: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.qw-import-code {
+  color: #50575e;
+}

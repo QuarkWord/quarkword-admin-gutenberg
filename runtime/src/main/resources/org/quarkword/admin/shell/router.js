@@ -66,6 +66,8 @@ export function route(where) {
     }
     case "upload.php":
       return { screen: "media", params: pick("paged") };
+    case "import.php":
+      return { screen: "import", params: {} };
     case "post-new.php":
       return { screen: "new", params: { post_type: query.get("post_type") || "post" } };
     case "post.php":

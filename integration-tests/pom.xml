@@ -11,7 +11,7 @@
   <artifactId>quarkword-admin-gutenberg-integration-tests</artifactId>
 
   <name>QuarkWord Admin Gutenberg :: Integration tests</name>
-  <description>A network application with every M2 module, Keycloak and the admin extension, whose admin screens are driven in a real browser (Playwright, Chromium headless) in JVM mode, and as a native executable in CI. Never published.</description>
+  <description>A network application with every M2 module, the front end, the WXR importer, Keycloak and the admin extension, whose admin screens are driven in a real browser (Playwright, Chromium headless) in JVM mode, and as a native executable in CI. Never published.</description>
 
   <properties>
     <automatic.module.name>org.quarkword.it.admin</automatic.module.name>
@@ -72,6 +72,16 @@
     <dependency>
       <groupId>org.quarkword</groupId>
       <artifactId>quarkword-media-image-imageio</artifactId>
+      <version>${quarkword.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.quarkword</groupId>
+      <artifactId>quarkword-front</artifactId>
+      <version>${quarkword.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.quarkword</groupId>
+      <artifactId>quarkword-import-wxr</artifactId>
       <version>${quarkword.version}</version>
     </dependency>
     <dependency>
@@ -264,6 +274,32 @@
     <dependency>
       <groupId>org.quarkword</groupId>
       <artifactId>quarkword-media-image-imageio-deployment</artifactId>
+      <version>${quarkword.version}</version>
+      <type>pom</type>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.quarkword</groupId>
+      <artifactId>quarkword-front-deployment</artifactId>
+      <version>${quarkword.version}</version>
+      <type>pom</type>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.quarkword</groupId>
+      <artifactId>quarkword-import-wxr-deployment</artifactId>
       <version>${quarkword.version}</version>
       <type>pom</type>
       <scope>test</scope>

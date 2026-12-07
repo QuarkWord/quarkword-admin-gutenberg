@@ -43,7 +43,7 @@ jobs:
           cache: maven
       - name: Install the QuarkWord modules at the pinned commit
         working-directory: .quarkword
-        run: mvn -B -ntp install -DskipTests -pl bom,extensions/rest-wp-v2/deployment,extensions/multisite/deployment,extensions/security/deployment,extensions/posts/deployment,extensions/taxonomy/deployment,extensions/revisions/deployment,extensions/scheduling/deployment,extensions/media/deployment,extensions/media-storage-fs/deployment,extensions/media-image-imageio/deployment,extensions/blocks/deployment,extensions/outbound/deployment -am
+        run: mvn -B -ntp install -DskipTests -pl bom,extensions/rest-wp-v2/deployment,extensions/multisite/deployment,extensions/security/deployment,extensions/posts/deployment,extensions/taxonomy/deployment,extensions/revisions/deployment,extensions/scheduling/deployment,extensions/media/deployment,extensions/media-storage-fs/deployment,extensions/media-image-imageio/deployment,extensions/blocks/deployment,extensions/outbound/deployment,extensions/front/deployment,extensions/import-wxr/deployment -am
       - name: Install the admin modules
         run: mvn -B -ntp install -DskipTests -pl runtime,deployment -am
       - name: Cache Playwright's browsers

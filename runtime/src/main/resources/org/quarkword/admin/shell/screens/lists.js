@@ -143,8 +143,8 @@ function forbidden(failure) {
   );
 }
 
-/** The screen after a failed list request: the sign-in screen for 401, wp-admin's refusal when not allowed. */
-function failed(failure, heading, ctx) {
+/** The screen after a failed request: the sign-in screen for 401, wp-admin's refusal when not allowed. */
+export function failed(failure, heading, ctx) {
   if (failure.status === 401) {
     ctx.signedOut();
     return;

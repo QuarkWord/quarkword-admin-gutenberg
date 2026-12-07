@@ -21,7 +21,7 @@ public final class AdminPaths {
     /** The folder below the admin path that holds the shell's own files. */
     static final String SHELL_FOLDER = "quarkword-admin";
 
-    private static final Set<String> SHELL_PAGES = Set.of("", "index.php", "edit.php", "upload.php");
+    private static final Set<String> SHELL_PAGES = Set.of("", "index.php", "edit.php", "upload.php", "import.php");
 
     private static final Set<String> EDITOR_PAGES = Set.of("post.php", "post-new.php", "revision.php");
 

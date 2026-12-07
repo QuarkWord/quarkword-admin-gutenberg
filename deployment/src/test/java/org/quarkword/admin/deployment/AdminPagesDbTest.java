@@ -248,7 +248,11 @@ class AdminPagesDbTest {
         assertThat(shell).isNotEqualTo(editor);
 
         for (String path : List.of(
-                "/wp-admin/", "/wp-admin/index.php", "/wp-admin/edit.php?post_type=page", "/wp-admin/upload.php")) {
+                "/wp-admin/",
+                "/wp-admin/index.php",
+                "/wp-admin/edit.php?post_type=page",
+                "/wp-admin/upload.php",
+                "/wp-admin/import.php")) {
             Response response = given().get(path);
             assertThat(response.statusCode()).as(path).isEqualTo(200);
             assertThat(response.asString()).as(path).isEqualTo(shell);

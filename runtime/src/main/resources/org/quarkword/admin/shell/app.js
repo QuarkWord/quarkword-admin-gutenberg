@@ -10,6 +10,7 @@ import { rememberType, route } from "./router.js";
 import { renderSignIn } from "./screens/signin.js";
 import { h, renderList } from "./screens/lists.js";
 import { clearNotices, notice } from "./screens/notices.js";
+import { renderImport } from "./screens/import.js";
 
 const main = document.getElementById("qw-main");
 const header = document.querySelector("#quarkword-admin > header");
@@ -43,22 +44,52 @@ async function createDraft(api, config, type) {
   }
 }
 
-function renderHeader(auth, api) {
+/**
+ * The signed-in user's capabilities on this site, as the REST API's `users/me` tells them in the edit context; an
+ * empty object when they cannot be read. Read once per page load: they only decide which menu entries are shown, the
+ * REST API still refuses what the user may not do.
+ */
+async function loadCapabilities(api) {
+  try {
+    const me = await api.fetchJson("wp/v2/users/me?context=edit&_fields=capabilities");
+    return me && me.capabilities && typeof me.capabilities === "object" ? me.capabilities : {};
+  } catch (failure) {
+    return {};
+  }
+}
+
+/** The Tools menu with its Import entry, for a user who may import (`import`). */
+function toolsMenu(screen) {
+  return h(
+    "li",
+    { class: "qw-menu-group" },
+    h("span", { class: "qw-menu-label", id: "qw-menu-tools" }, "Tools"),
+    h(
+      "ul",
+      { "aria-labelledby": "qw-menu-tools" },
+      h("li", {}, h("a", { href: "import.php", "aria-current": screen === "import" ? "page" : null }, "Import")),
+    ),
+  );
+}
+
+function renderHeader(auth, api, screen, capabilities) {
   const user = auth.user();
   const name = user && user.profile ? user.profile.name || user.profile.preferred_username : "";
+  const menu = h(
+    "ul",
+    {},
+    h("li", {}, h("a", { href: "edit.php" }, "All Posts")),
+    h("li", {}, h("a", { href: "edit.php?post_type=page" }, "All Pages")),
+    h("li", {}, h("a", { href: "upload.php" }, "Media Library")),
+  );
+  capabilities.then((caps) => {
+    if (caps.import === true) {
+      menu.append(toolsMenu(screen));
+    }
+  });
   header.replaceChildren(
     h("a", { class: "screen-reader-text qw-skip", href: "#qw-main" }, "Skip to main content"),
-    h(
-      "nav",
-      { "aria-label": "Main menu" },
-      h(
-        "ul",
-        {},
-        h("li", {}, h("a", { href: "edit.php" }, "All Posts")),
-        h("li", {}, h("a", { href: "edit.php?post_type=page" }, "All Pages")),
-        h("li", {}, h("a", { href: "upload.php" }, "Media Library")),
-      ),
-    ),
+    h("nav", { "aria-label": "Main menu" }, menu),
     h(
       "div",
       { class: "qw-account" },
@@ -102,7 +133,9 @@ async function start() {
     await createDraft(api, config, where.params.post_type);
     return;
   }
-  renderHeader(auth, api);
+  const capabilities = loadCapabilities(api);
+  window.quarkwordAdmin.capabilities = capabilities;
+  renderHeader(auth, api, where.screen, capabilities);
   const ctx = {
     api,
     main,
@@ -113,6 +146,10 @@ async function start() {
     const title = h("h1", { tabindex: "-1" }, "Not Found");
     main.replaceChildren(title, h("div", { class: "qw-error" }, h("p", {}, "This admin page does not exist.")));
     title.focus();
+    return;
+  }
+  if (where.screen === "import") {
+    await renderImport(ctx);
     return;
   }
   await renderList(where.screen, where.params, ctx);
