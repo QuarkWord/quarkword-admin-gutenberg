@@ -1,5 +1,4 @@
 target/
-.superpowers/
 .quarkword/
 *.class
 *.log
