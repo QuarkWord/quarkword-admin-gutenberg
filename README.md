@@ -41,8 +41,12 @@ do.
   `quarkword-revisions` for revisions and autosaves, `quarkword-scheduling` for scheduled posts,
   `quarkword-front` for the front end's preview pages the editor opens,
   `quarkword-import-wxr` for Tools → Import (without it the import screen says "The import module is not installed."),
-  `quarkword-multisite` for a network, a JDBC driver (`quarkus-jdbc-postgresql` or `quarkus-jdbc-mysql`) and
-  `quarkus-rest-jackson`. The test application in `integration-tests` has all of them.
+  `quarkword-multisite` for a network, `quarkword-global-styles` with WordPress's core data for the site's global
+  styles in the editor (its theme settings, presets and canvas styles; without it the editor gets the recorded
+  defaults of a classic theme and the shell's own preset variables), `quarkword-theme-qute` for themes (their editor
+  styles and block styles), a JDBC driver (`quarkus-jdbc-postgresql` or `quarkus-jdbc-mysql`) and
+  `quarkus-rest-jackson`. The test application in `integration-tests` has all of them but the theme module; it takes
+  WordPress's core data from QuarkWord's test data module.
 - **An OpenID Connect provider with a public client** for the shell, by default `quarkword-admin` in the realm the
   application's default OIDC tenant (the security module) accepts Bearer tokens from. In Keycloak:
   - client authentication off (a public client), standard flow (authorization code) on, implicit flow and direct
@@ -118,6 +122,15 @@ encoded dot, a backslash or an empty segment is answered by none of these.
   shell's stylesheet and scripts and the sign-in client, no WordPress stylesheet (only WordPress's inline
   view-transitions rule, which every admin screen prints); the editor page loads WordPress's
   editor scripts and styles, TinyMCE for the Classic block, the sign-in client and the shell's editor module.
+- **The editor's settings and canvas.** The editor shell takes the settings, the preload map, the block definitions
+  and the block styles from the editor route. It takes `defaultEditorStyles` from the route when the route carries it
+  (its own copy of WordPress's `default-editor-styles.css` otherwise) and builds the canvas's styles from its own core
+  sheets with the route's theme elements (`__unstableResolvedAssets.styles`) placed as WordPress places them: the block
+  styles' inline CSS right after the block library's sheet, the block library's theme sheet before the editor's block
+  sheet for a theme without editor style files and after it otherwise, the font elements after the last sheet; for a
+  theme with a `theme.json` it prints no `classic-theme-styles` sheet, and it prints its own preset variables element
+  only when the route carries no global styles (`styles`). It registers the route's `blockStyles` with
+  `wp.blocks.registerBlockStyle`, passing each style object as data, before the editor is initialised.
 - **Caching.** A file requested with a `ver` query parameter (the pages always add WordPress's) is sent with
   `Cache-Control: public, max-age=31536000, immutable`, since a new release changes the parameter; any other answer,
   the pages and `config.json` included, with `no-cache`. No entity tag is sent. Every answer carries
@@ -232,13 +245,12 @@ first, then `quarkword.commit` names it.
 
 ## Differences from wp-admin
 
-The labels are stable; withdrawn labels (D8, D11, D15) are not reused.
+The labels are stable; withdrawn labels (D3, D8, D11, D15, D18) are not reused.
 
 | Label | Difference |
 |---|---|
 | D1 | No admin-ajax and no heartbeat: the post lock is refreshed through `/quarkword/v1/locks` every 60 s (`quarkword.admin.lock-refresh-interval`) while the tab is visible and at once when it becomes visible again (WordPress's heartbeat: every 10 s while focused, 120 s while blurred), released on leaving the page with a one-time token (WordPress 7.1.3 never releases it, so a closed tab keeps the lock for up to 150 s), and the session check is OIDC token renewal with the shell's own overlay. |
 | D2 | The Classic block edits with TinyMCE as in WordPress (content that is not block-delimited opens as one Classic block), with its inline link toolbar; but the classic-editor pieces that need admin-ajax or the classic edit screen are not shipped: the link dialog's script (`wplink`, whose search is an admin-ajax call) and the jQuery UI menu and autocomplete it uses, the text-mode toolbar (`quicktags`), the Thickbox media popup (`thickbox`, `media-upload`), the classic shortcode views (`mce-view`) and the legacy `shortcode` script (the `@wordpress/shortcode` package ships). What needs them, the classic link dialog with its search and the classic media popup, is unavailable. |
-| D3 | No theme styles in the canvas until QuarkWord has themes: the editor settings carry no `styles`, so the canvas uses the editor's default styles, the block CSS, the classic-theme styles and the preset variables derived from the editor settings. |
 | D4 | The media library is the editor's REST-based DataViews modal (`__experimentalDataViewsMediaModal`), not the Backbone `wp.media` modal; the legacy media scripts are loaded as dependencies with neutralised settings. |
 | D5 | Draft previews rely on the preview session cookie, opened before the editor mounts and renewed before it expires, which tells the front end who is previewing (a preview window carries no token); published-post previews carry the preview token. |
 | D6 | en_US only: no language packs and no translation tags; `wp.i18n` holds only the text direction, and the date texts are English. |
@@ -250,11 +262,10 @@ The labels are stable; withdrawn labels (D8, D11, D15) are not reused.
 | D14 | Asset URLs are page-relative (`../wp-includes/…`), so one page serves every site of a network; WordPress prints absolute site URLs. |
 | D16 | After a takeover, the tab that lost the lock autosaves once, freezes saving and shows "Someone else has taken over this post"; WordPress 7.1.3 keeps refreshing and autosaves on every 10 s tick. |
 | D17 | An expired token is renewed once and the request retried once, then the error is shown (a failed renewal sends nothing and shows the session overlay); WordPress's nonce refresh retries without a bound while the server keeps refusing, with no notice. |
-| D18 | The editor's first wave of reads asks for the theme's base global styles, their variations and the front page's template lookup (`/wp/v2/global-styles/themes/<stylesheet>`, `…/variations`, `/wp/v2/templates/lookup?slug=front-page`), which QuarkWord does not serve until it has a theme engine; their 404s end that wave, so the second wave never runs and api-fetch logs "Some preloads were never consumed" with the post author's preloaded read, where WordPress logs "All preloads consumed.". The editor works as before. |
 | D19 | Log Out closes every preview session of the user on that site, whichever browser opened it, before signing out (stricter than WordPress, whose logout ends only the login session it was made from: the user's other browsers stay signed in); preview cookies of the user's other sites expire on their own; leaving the editor does not close the session (like WordPress's login cookie, it outlives the tab). |
 | D20 | The posts and pages lists have no "Mine" and no "Sticky" views; wp-admin shows "Mine" when other authors have posts too and "Sticky" when there are sticky posts. |
 | D21 | Opening WordPress's take-over address (`post.php?post=<id>&action=edit&get-post-lock=1`) only opens the post: when another user holds the lock, the "This post is already being edited" dialog is shown and the lock is taken over only by its "Take over" button, since no nonce can prove the link was printed for the user. WordPress takes over on such a link when its nonce is valid and refuses it without one. |
 | D22 | The lock dialogs show WordPress's texts without the "(preview↗)" link to the other user's version of the post. |
-| D23 | The theme's `wp-block-styles` support is not reflected in the canvas: WordPress adds the block library's theme stylesheet to the editor's iframe when the theme declares it (`quarkword.rest-wp-v2.theme.wp-block-styles`); QuarkWord ships no such stylesheet until it has themes. |
+| D23 | The theme's `wp-block-styles` support does not style the canvas: with the theme module the editor route names WordPress's block library theme sheet (`wp-includes/css/dist/block-library/theme.min.css`) for a theme declaring the support, and the shell places its link as WordPress does, but the admin does not ship that file, so the link answers 404; without the theme module the route names no such link, also for the synthetic theme's `quarkword.theme.synthetic.wp-block-styles`. |
 | D24 | The vendored sign-in client ends with a `sourceMappingURL` comment whose map is not shipped: with the browser's developer tools open, the request for `oidc-client-ts.js.map` answers 404. The file is kept byte-identical to the published package. |
 | D25 | Tools → Import (`import.php`) opens the WordPress importer's screen at once: there is no list of importers and no importer to install. Authors are mapped by the server (by an earlier import of the same export, by login, by e-mail address, else a new user), so there is no "Assign Authors" step with its per-author choice; the report says what became of each author. The import runs as a background job on the server, whose step and counts the screen shows while it runs and which can be cancelled, instead of a request that prints its lines as it goes; the report adds counts by kind and the line and column of problems in the file, where WordPress prints only its problem lines and "All done.". The form adds a third option, "Keep the IDs of posts when they are free" (the module's `preserve_ids`, checked as its default), where WordPress keeps ids without asking. The closing lines are WordPress's, "All done. Have fun!" and "Remember to update the passwords and roles of imported users." after every import that reaches its end, and the form's greeting is WordPress's, which names comments although QuarkWord's import leaves comments out (counted under "Left out"). An upload is limited by the site's request size; the screen says so and names the server-path import for larger exports. |
