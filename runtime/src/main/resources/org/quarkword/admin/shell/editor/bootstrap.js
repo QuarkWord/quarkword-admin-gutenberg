@@ -4,8 +4,8 @@
 // first); the api-fetch middlewares (root URL, the user's token, uploads, preloads, and the freeze once the post is
 // taken over); the date and locale settings; the block categories and server definitions; the user's stored
 // preferences; the canvas styles WordPress hands the editor; the preview session, so that the front end renders the
-// user's previews; then wp.editPost.initializeEditor on #editor, as WordPress's edit screen calls it; then the lock is
-// refreshed while the editor is open and released when it is left.
+// user's previews; the block styles the theme registers; then wp.editPost.initializeEditor on #editor, as WordPress's
+// edit screen calls it; then the lock is refreshed while the editor is open and released when it is left.
 
 import { installApiFetch } from "../api.js";
 import { createLocks } from "./locks.js";
@@ -87,27 +87,125 @@ async function defaultEditorStyles(config) {
 }
 
 /**
+ * The route's canvas elements (`__unstableResolvedAssets.styles`): each `<link>` or `<style>` element, with its `id`
+ * (a `<style>` without one by its `class`), as the route prints them one after the other; text outside an element is
+ * left out.
+ */
+export function routeStyleElements(html) {
+  const elements = [];
+  const text = typeof html === "string" ? html : "";
+  let at = 0;
+  while (at < text.length) {
+    let end = -1;
+    if (text.startsWith("<link", at)) {
+      end = text.indexOf(">", at);
+      end = end < 0 ? -1 : end + 1;
+    } else if (text.startsWith("<style", at)) {
+      // a "</style" inside the CSS is written with CSS escapes, so the first closing tag ends the element
+      end = text.indexOf("</style>", at);
+      end = end < 0 ? -1 : end + "</style>".length;
+    }
+    if (end < 0) {
+      at += 1;
+      continue;
+    }
+    const element = text.slice(at, end);
+    const tag = element.slice(0, element.indexOf(">") + 1);
+    const named = /\s(?:id|class)=(["'])(.*?)\1/.exec(tag);
+    elements.push({ id: named ? named[2] : "", html: element });
+    at = end;
+  }
+  return elements;
+}
+
+/**
+ * The canvas iframe's style sheets with the route's theme elements placed where WordPress places them among its core
+ * sheets: the block styles' inline CSS (`wp-block-library-inline-css`) right after the block library's sheet, the block
+ * library's theme sheet (`wp-block-library-theme-css`) before the editor's block sheet (`wp-edit-blocks-css`), which
+ * depends on it, or, for a theme with editor style files, right after it, and the font elements after the last sheet.
+ * A theme with a `theme.json` gets no `classic-theme-styles` sheet. `links` are the shell's sheets in order, each
+ * `{handle, html}`; an element whose place is missing goes after the last sheet.
+ */
+export function placeIframeStyles(links, elements, { themeJson, editorStyleFiles }) {
+  const pieces = links.filter((link) => !(themeJson && link.handle === "classic-theme-styles")).map((link) => ({
+    handle: link.handle,
+    html: link.html,
+  }));
+  const after = [];
+  const indexOf = (handle) => pieces.findIndex((piece) => piece.handle === handle);
+  for (const element of elements) {
+    let at = -1;
+    if (element.id === "wp-block-library-inline-css") {
+      at = indexOf("wp-block-library");
+      at = at < 0 ? -1 : at + 1;
+    } else if (element.id === "wp-block-library-theme-css") {
+      at = indexOf("wp-edit-blocks");
+      at = at < 0 || !editorStyleFiles ? at : at + 1;
+    }
+    if (at < 0) {
+      after.push(element.html);
+    } else {
+      pieces.splice(at, 0, { handle: "", html: element.html });
+    }
+  }
+  return [...pieces.map((piece) => piece.html), ...after].map((html) => html.replace(/\n$/, "")).join("\n") + "\n";
+}
+
+/**
  * The HTML WordPress puts in the canvas iframe's head: the iframe's style sheets the page names on #editor (with the
- * site's absolute addresses), the preset variables, and the scripts the iframe loads (the polyfill), also named on
- * #editor.
+ * site's absolute addresses) and, when the route carries the theme's canvas elements, those elements in their places;
+ * the preset variables only when the route carries no global styles of its own; and the scripts the iframe loads (the
+ * polyfill), also named on #editor.
  */
 function resolvedAssets(config, settings) {
   const mount = document.getElementById("editor");
   const sheets = JSON.parse(mount.dataset.iframeStyles || "[]");
   const links = sheets.map((sheet) => {
     const href = `${config.siteRoot}/${sheet.file}?ver=${sheet.ver}`;
-    return `<link rel='stylesheet' id='${escapeHtml(sheet.handle)}-css' href='${escapeHtml(href)}' media='all' />`;
+    return {
+      handle: sheet.handle,
+      html: `<link rel='stylesheet' id='${escapeHtml(sheet.handle)}-css' href='${escapeHtml(href)}' media='all' />`,
+    };
   });
-  links.push(
-    `<style id="global-styles-css-custom-properties-inline-css">\n${presetVariables(
+  const carried = settings.__unstableResolvedAssets;
+  const globalStyles = Array.isArray(settings.styles);
+  let styles;
+  if (carried && typeof carried.styles === "string") {
+    styles = placeIframeStyles(links, routeStyleElements(carried.styles), {
+      themeJson: globalStyles && !!settings.supportsLayout,
+      editorStyleFiles: globalStyles && settings.styles.some((entry) => entry && typeof entry.baseURL === "string"),
+    });
+  } else {
+    styles = `${links.map((link) => link.html).join("\n")}\n`;
+  }
+  if (!globalStyles) {
+    styles += `<style id="global-styles-css-custom-properties-inline-css">\n${presetVariables(
       settings.__experimentalFeatures,
-    )}\n</style>`,
-  );
+    )}\n</style>\n`;
+  }
   const scripts = JSON.parse(mount.dataset.iframeScripts || "[]").map((script) => {
     const src = `${config.siteRoot}/${script.file}?ver=${script.ver}`;
     return `<script src="${escapeHtml(src)}" id="${escapeHtml(script.handle)}-js"></script>\n`;
   });
-  return { styles: `${links.join("\n")}\n`, scripts: scripts.join("") };
+  return { styles, scripts: scripts.join("") };
+}
+
+/**
+ * Registers the block styles the route names, as WordPress's edit screen does with `wp.blocks.registerBlockStyle`:
+ * each `{block, style}` in order, the style object passed as data (a copy), never as markup or script text.
+ */
+export function registerBlockStyles(blocks, registrations) {
+  for (const registration of Array.isArray(registrations) ? registrations : []) {
+    if (
+      registration &&
+      typeof registration.block === "string" &&
+      registration.style &&
+      typeof registration.style === "object" &&
+      !Array.isArray(registration.style)
+    ) {
+      blocks.registerBlockStyle(registration.block, { ...registration.style });
+    }
+  }
 }
 
 /**
@@ -213,6 +311,7 @@ export async function bootstrap(ctx) {
   applyLocale(route.dateSettings);
   wp.blocks.setCategories(route.settings.blockCategories || []);
   wp.blocks.unstable__bootstrapServerSideBlockDefinitions(route.blockDefinitions || {});
+  registerBlockStyles(wp.blocks, route.blockStyles);
   const me = preloaded(preload, "/wp/v2/users/me");
   if (me) {
     await restorePreferences(api, me);
@@ -224,7 +323,10 @@ export async function bootstrap(ctx) {
     // the lock is the shell's: the editor's own dialog, which the route's report of another user's lock would open,
     // never shows
     postLock: { isLocked: false },
-    defaultEditorStyles: await defaultEditorStyles(config),
+    // WordPress's default editor styles are the shell's file unless the route carries them
+    defaultEditorStyles: Array.isArray(route.settings.defaultEditorStyles)
+      ? route.settings.defaultEditorStyles
+      : await defaultEditorStyles(config),
   };
   settings.__unstableResolvedAssets = resolvedAssets(config, settings);
   const newPost = !!post && post.status === "auto-draft";
