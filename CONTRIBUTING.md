@@ -21,7 +21,7 @@ QuarkWord is not on Maven Central yet. Install the QuarkWord modules at the pinn
 git clone https://github.com/QuarkWord/quarkword.git
 cd quarkword
 git checkout <quarkword.commit>
-mvn install -DskipTests -pl bom,extensions/rest-wp-v2/deployment,extensions/multisite/deployment,extensions/security/deployment,extensions/posts/deployment,extensions/taxonomy/deployment,extensions/revisions/deployment,extensions/scheduling/deployment,extensions/media/deployment,extensions/media-storage-fs/deployment,extensions/media-image-imageio/deployment,extensions/blocks/deployment,extensions/outbound/deployment,extensions/front/deployment,extensions/import-wxr/deployment -am
+mvn install -DskipTests -pl bom,extensions/rest-wp-v2/deployment,extensions/multisite/deployment,extensions/security/deployment,extensions/posts/deployment,extensions/taxonomy/deployment,extensions/revisions/deployment,extensions/scheduling/deployment,extensions/media/deployment,extensions/media-storage-fs/deployment,extensions/media-image-imageio/deployment,extensions/blocks/deployment,extensions/outbound/deployment,extensions/front/deployment,extensions/import-wxr/deployment,extensions/global-styles/deployment,testing/wp-core-blocks -am
 ```
 
 Then build this repository in the order CI does. The test application resolves the admin modules from the local

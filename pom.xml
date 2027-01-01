@@ -44,7 +44,7 @@
     <!-- QuarkWord is not on Maven Central yet: CI checks the repository out at this commit and installs it first;
          locally, install the QuarkWord modules at this commit before building (see CONTRIBUTING.md). -->
     <quarkword.version>0.1.0-SNAPSHOT</quarkword.version>
-    <quarkword.commit>6dc722295218efc228518695f8e5837348d2cec4</quarkword.commit>
+    <quarkword.commit>ecd83b0d6b6a9751073e04b4d1589fe07b72836a</quarkword.commit>
 
     <!-- The WordPress release whose built block-editor packages the runtime jar carries, and its SHA-256. -->
     <wordpress.version>7.1.3</wordpress.version>

@@ -11,7 +11,7 @@
   <artifactId>quarkword-admin-gutenberg-integration-tests</artifactId>
 
   <name>QuarkWord Admin Gutenberg :: Integration tests</name>
-  <description>A network application with every M2 module, the front end, the WXR importer, Keycloak and the admin extension, whose admin screens are driven in a real browser (Playwright, Chromium headless) in JVM mode, and as a native executable in CI. Never published.</description>
+  <description>A network application with every M2 module, the front end, the WXR importer, global styles, Keycloak and the admin extension, whose admin screens are driven in a real browser (Playwright, Chromium headless) in JVM mode, and as a native executable in CI. Never published.</description>
 
   <properties>
     <automatic.module.name>org.quarkword.it.admin</automatic.module.name>
@@ -82,6 +82,21 @@
     <dependency>
       <groupId>org.quarkword</groupId>
       <artifactId>quarkword-import-wxr</artifactId>
+      <version>${quarkword.version}</version>
+    </dependency>
+    <!-- Global styles: the editor route's theme settings, canvas elements and the global styles routes its preload
+         names come from each site's resolved global styles. -->
+    <dependency>
+      <groupId>org.quarkword</groupId>
+      <artifactId>quarkword-global-styles</artifactId>
+      <version>${quarkword.version}</version>
+    </dependency>
+    <!-- WordPress's core data (GPL), extracted from the pinned release by the QuarkWord test module: the global styles'
+         default origin is WordPress's theme.json, so the editor gets WordPress's core presets and their variables. At
+         compile scope so the packaged and native applications hold it too; this application is never published. -->
+    <dependency>
+      <groupId>org.quarkword.testing</groupId>
+      <artifactId>quarkword-test-wp-core-blocks</artifactId>
       <version>${quarkword.version}</version>
     </dependency>
     <dependency>
@@ -287,6 +302,19 @@
     <dependency>
       <groupId>org.quarkword</groupId>
       <artifactId>quarkword-front-deployment</artifactId>
+      <version>${quarkword.version}</version>
+      <type>pom</type>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.quarkword</groupId>
+      <artifactId>quarkword-global-styles-deployment</artifactId>
       <version>${quarkword.version}</version>
       <type>pom</type>
       <scope>test</scope>
