@@ -45,11 +45,10 @@ final class Browsers implements AutoCloseable {
     private final List<String> omitted = Collections.synchronizedList(new ArrayList<>());
 
     /**
-     * The REST routes the editor asks for that QuarkWord does not serve, so the editor route's preload leaves them
-     * out and the editor gets a 404 it tolerates: block templates, global styles and the editor's notes.
+     * The REST routes the editor asks for that QuarkWord does not serve, so the editor gets a 404 it tolerates: the
+     * editor's notes.
      */
-    static final List<String> OMITTED_ROUTES =
-            List.of("/wp-json/wp/v2/templates", "/wp-json/wp/v2/global-styles", "/wp-json/wp/v2/comments?");
+    static final List<String> OMITTED_ROUTES = List.of("/wp-json/wp/v2/comments?");
 
     private Browsers() {}
 

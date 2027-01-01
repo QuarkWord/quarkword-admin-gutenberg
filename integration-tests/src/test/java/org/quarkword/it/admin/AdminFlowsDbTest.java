@@ -1385,24 +1385,19 @@ class AdminFlowsDbTest {
             awaitMounted(page);
             page.waitForCondition(() ->
                     browsers.console(page).stream().anyMatch(message -> message.contains("[api-fetch][preload]")));
-            // The preloads are cleared once the editor's first wave of reads settles. That wave reads the theme's base
-            // global styles, their variations and the front page's template lookup, routes QuarkWord does not serve
-            // (they come with the theme engine): their 404s end the wave, so the second wave, whose read of the post's
-            // author would consume its preload, never runs, and api-fetch names that entry when it clears the rest.
-            // This
-            // warning is QuarkWord's expected behaviour, a documented difference; WordPress, which answers every read
-            // of the first wave, logs "All preloads consumed." at log level instead.
+            // The preloads are cleared once the editor's first wave of reads settles. Every read of that wave is
+            // answered (the theme's base global styles, their variations and the template lookups are served), so the
+            // second wave, whose read of the post's author consumes its preload, runs too, and api-fetch logs that
+            // every preload was consumed, as with WordPress. The editor's notes read is the only refusal (notes are not
+            // implemented).
             assertThat(refused)
-                    .anyMatch(answer ->
-                            answer.startsWith("404 GET ") && answer.contains("/wp-json/wp/v2/global-styles/themes/"))
-                    .anyMatch(answer -> answer.startsWith("404 GET ")
-                            && answer.contains("/wp-json/wp/v2/templates/lookup?slug=front-page"));
+                    .allMatch(answer -> answer.startsWith("404 GET ")
+                            && answer.contains("/wp-json/wp/v2/comments?")
+                            && answer.contains("type=note"));
             assertThat(browsers.console(page))
                     .as("refused at boot: %s", refused)
                     .filteredOn(message -> message.contains("[api-fetch][preload]"))
-                    .containsExactly(
-                            "warning: [api-fetch][preload] Some preloads were never consumed: [GET /wp/v2/users/"
-                                    + setup.userId("bob") + "?_fields=id%2Cname&context=view]");
+                    .containsExactly("log: [api-fetch][preload] All preloads consumed.");
 
             List<String> boot = browsers.requests(page);
             List<String> editorRequests = boot.subList(listed, boot.size());
@@ -1448,22 +1443,27 @@ class AdminFlowsDbTest {
                 adminAjax.incrementAndGet();
                 route.abort();
             });
+            // the library's list may be read before the modal opens (the featured image panel asks for the same page),
+            // so every read of it is recorded from the start
+            List<String> listed = new CopyOnWriteArrayList<>();
+            context.onResponse(response -> {
+                if (response.url().contains("/wp-json/wp/v2/media?")
+                        && response.request().method().equals("GET")) {
+                    listed.add(response.status() + " " + response.text());
+                }
+            });
             Page page = editorAs(context, "bob", post);
 
             page.evaluate("() => wp.data.dispatch('core/block-editor')"
                     + ".insertBlocks(wp.blocks.createBlock('core/image'))");
-            Response listed = page.waitForResponse(
-                    response -> response.url().contains("/wp-json/wp/v2/media?")
-                            && response.request().method().equals("GET"),
-                    () -> Browsers.canvas(page)
-                            .locator("[data-type='core/image']")
-                            .getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Media Library"))
-                            .click());
-            assertThat(listed.status()).isEqualTo(200);
-            assertThat(listed.text()).contains("\"id\":" + attachment);
+            Browsers.canvas(page)
+                    .locator("[data-type='core/image']")
+                    .getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Media Library"))
+                    .click();
             Locator modal = page.getByRole(AriaRole.DIALOG);
             modal.first().waitFor();
             modal.first().locator("img[src*='" + file + "']").first().waitFor();
+            assertThat(listed).anyMatch(answer -> answer.startsWith("200 ") && answer.contains("\"id\":" + attachment));
             page.keyboard().press("Escape");
             modal.first().waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.DETACHED));
 
@@ -1638,7 +1638,7 @@ class AdminFlowsDbTest {
     }
 
     @Test
-    void omittedPreloadsDegradeWithoutBreaking() {
+    void theNotesRouteDegradesWithoutBreaking() {
         long post = setup.post("bob", "post", "publish", "Degraded " + token());
 
         try (BrowserContext context = browsers.context("bob")) {
@@ -1654,10 +1654,7 @@ class AdminFlowsDbTest {
             awaitMounted(page);
             page.waitForCondition(() -> omitted.stream().anyMatch(answer -> answer.startsWith("404 ")));
 
-            assertThat(omitted)
-                    .anyMatch(answer -> answer.startsWith("404 ")
-                            && (answer.contains("/wp/v2/templates/lookup?slug=")
-                                    || answer.contains("/wp/v2/global-styles")));
+            assertThat(omitted).anyMatch(answer -> answer.startsWith("404 ") && answer.contains("/wp/v2/comments?"));
             assertThat(page.locator(".editor-error-boundary").count()).isZero();
             assertThat(page.getByText("Attempt recovery").count()).isZero();
             assertThat(page.getByText("The editor has encountered an unexpected error.")
@@ -1912,7 +1909,7 @@ class AdminFlowsDbTest {
             "classic-theme-styles");
 
     @Test
-    void theCanvasGetsWordPresssStylesThePresetsAndThePolyfill() {
+    void theCanvasGetsWordPresssStylesTheSitesGlobalStylesAndThePolyfill() {
         long post = setup.post("bob", "post", "draft", "Canvas " + token());
 
         try (BrowserContext context = browsers.context("bob")) {
@@ -1931,11 +1928,20 @@ class AdminFlowsDbTest {
                         .startsWith(browsers.root() + "wp-")
                         .contains("?ver=");
             }
+            // the route carries the site's global styles, so the shell prints no preset variables of its own: the
+            // editor writes the route's entries into the canvas, the preset variables among them; a theme without a
+            // theme.json keeps the classic-theme styles, and no theme module means no theme sheet of the block library
+            page.waitForCondition(() -> (Boolean) canvas.locator("body")
+                    .evaluate("b => [...b.ownerDocument.querySelectorAll('style')].some(s =>"
+                            + " s.textContent.includes(':root{') && s.textContent.includes('--wp--preset--color--')"
+                            + " && s.textContent.includes('--wp--preset--font-size--'))"));
             assertThat(canvas.locator("style#global-styles-css-custom-properties-inline-css")
-                            .textContent())
-                    .contains(":root{")
-                    .contains("--wp--preset--color--")
-                    .contains("--wp--preset--font-size--");
+                            .count())
+                    .isZero();
+            assertThat(canvas.locator("link#wp-block-library-theme-css").count())
+                    .isZero();
+            assertThat(page.evaluate("() => Array.isArray(wp.data.select('core/editor').getEditorSettings().styles)"))
+                    .isEqualTo(true);
             // the editor loads the iframe's one script anew, by its address
             canvas.locator("script[src='" + browsers.root()
                             + "wp-includes/js/dist/vendor/wp-polyfill.min.js?ver=3.15.0']")
